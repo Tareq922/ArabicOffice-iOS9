@@ -24,7 +24,7 @@ jobs:
             /usr/local/lib
             /usr/local/include
             /usr/local/share
-          key: ios9-armv7-theos-toolchain-v13
+          key: ios9-armv7-theos-toolchain-v14
 
       - name: Install build dependencies
         run: |
@@ -82,7 +82,10 @@ jobs:
               "dispatch_barrier_sync",
               "dispatch_barrier_async",
               "dispatch_group_async",
+              "dispatch_group_notify",
+              "dispatch_after",
               "dispatch_once",
+              "qsort_b",
           )
           PATTERN = re.compile(r'\b(' + '|'.join(FUNCS) + r')\s*\(')
 
@@ -156,10 +159,12 @@ jobs:
                           rep = f"([&](size_t _da_n, auto&& _da_q, auto&& _da_fn) {{ (void)_da_q; for (size_t _da_i = 0; _da_i < _da_n; ++_da_i) _da_fn(_da_i); }})({args[0]}, {args[1]}, {lam})"
                       elif func in ("dispatch_sync", "dispatch_async", "dispatch_barrier_sync", "dispatch_barrier_async") and len(args) == 2:
                           rep = f"([&](auto&& _ds_q, auto&& _ds_fn) {{ (void)_ds_q; _ds_fn(); }})({args[0]}, {lam})"
-                      elif func == "dispatch_group_async" and len(args) == 3:
-                          rep = f"([&](auto&& _dg_g, auto&& _dg_q, auto&& _dg_fn) {{ (void)_dg_g; (void)_dg_q; _dg_fn(); }})({args[0]}, {args[1]}, {lam})"
+                      elif func in ("dispatch_group_async", "dispatch_group_notify", "dispatch_after") and len(args) == 3:
+                          rep = f"([&](auto&& _dg_1, auto&& _dg_2, auto&& _dg_fn) {{ (void)_dg_1; (void)_dg_2; _dg_fn(); }})({args[0]}, {args[1]}, {lam})"
                       elif func == "dispatch_once" and len(args) == 2:
                           rep = f"([&](auto* _do_p, auto&& _do_fn) {{ if (!*_do_p) {{ *_do_p = 1; _do_fn(); }} }})({args[0]}, {lam})"
+                      elif func == "qsort_b" and len(args) == 4:
+                          rep = f"([&](void* _qb_base, size_t _qb_nel, size_t _qb_w, auto&& _qb_cmp) {{ char* _qb_b = (char*)_qb_base; for (size_t _qb_i = 1; _qb_i < _qb_nel; ++_qb_i) {{ for (size_t _qb_j = _qb_i; _qb_j > 0 && _qb_cmp(_qb_b + (_qb_j - 1) * _qb_w, _qb_b + _qb_j * _qb_w) > 0; --_qb_j) {{ for (size_t _qb_k = 0; _qb_k < _qb_w; ++_qb_k) {{ char _qb_t = _qb_b[(_qb_j - 1) * _qb_w + _qb_k]; _qb_b[(_qb_j - 1) * _qb_w + _qb_k] = _qb_b[_qb_j * _qb_w + _qb_k]; _qb_b[_qb_j * _qb_w + _qb_k] = _qb_t; }} }} }} }})({args[0]}, {args[1]}, {args[2]}, {lam})"
                       else:
                           pos = m.end()
                           continue
@@ -170,10 +175,91 @@ jobs:
                       pos = m.end()
               return s
 
-          for ext in ("*.cpp", "*.cc", "*.cxx", "*.mm", "*.hpp", "*.h"):
+          def patch_remaining_blocks(s):
+              out = []
+              i = 0
+              n = len(s)
+              in_str = None
+              in_line_comment = False
+              in_block_comment = False
+              while i < n:
+                  c = s[i]
+                  nxt = s[i + 1] if i + 1 < n else ''
+                  if in_line_comment:
+                      out.append(c)
+                      if c == '\n':
+                          in_line_comment = False
+                      i += 1
+                      continue
+                  if in_block_comment:
+                      out.append(c)
+                      if c == '*' and nxt == '/':
+                          out.append('/')
+                          in_block_comment = False
+                          i += 2
+                      else:
+                          i += 1
+                      continue
+                  if in_str:
+                      out.append(c)
+                      if c == '\\' and i + 1 < n:
+                          out.append(nxt)
+                          i += 2
+                          continue
+                      if c == in_str:
+                          in_str = None
+                      i += 1
+                      continue
+                  if c == '/' and nxt == '/':
+                      in_line_comment = True
+                      out.append('//')
+                      i += 2
+                      continue
+                  if c == '/' and nxt == '*':
+                      in_block_comment = True
+                      out.append('/*')
+                      i += 2
+                      continue
+                  if c in ('"', "'"):
+                      in_str = c
+                      out.append(c)
+                      i += 1
+                      continue
+                  if c == '^':
+                      j = i + 1
+                      while j < n and s[j].isspace():
+                          j += 1
+                      if j < n and s[j] == '{':
+                          out.append('[&]')
+                          i += 1
+                          continue
+                      if j < n and s[j] == '(':
+                          pd = 0
+                          k = j
+                          while k < n:
+                              if s[k] == '(':
+                                  pd += 1
+                              elif s[k] == ')':
+                                  pd -= 1
+                                  if pd == 0:
+                                      break
+                              k += 1
+                          if k < n and pd == 0:
+                              m2 = k + 1
+                              while m2 < n and s[m2].isspace():
+                                  m2 += 1
+                              if m2 < n and s[m2] == '{':
+                                  out.append('[&]')
+                                  i += 1
+                                  continue
+                  out.append(c)
+                  i += 1
+              return ''.join(out)
+
+          for ext in ("*.cpp", "*.cc", "*.cxx", "*.hpp", "*.h"):
               for path in glob.glob(f"ld64/**/{ext}", recursive=True):
                   orig = open(path, encoding="utf-8", errors="ignore").read()
-                  patched = patch_gcd(orig)
+                  patched = patch_remaining_blocks(patch_gcd(orig))
                   if patched != orig:
                       open(path, "w", encoding="utf-8").write(patched)
           EOF
