@@ -24,7 +24,7 @@ jobs:
             /usr/local/lib
             /usr/local/include
             /usr/local/share
-          key: ios9-armv7-theos-toolchain-v12
+          key: ios9-armv7-theos-toolchain-v13
 
       - name: Install build dependencies
         run: |
@@ -58,6 +58,22 @@ jobs:
           cd cctools-port/cctools
           python3 - << 'EOF'
           import glob, re
+
+          p_dedup = "ld64/src/ld/passes/code_dedup.cpp"
+          s_dedup = open(p_dedup, encoding="utf-8", errors="ignore").read()
+          m_def = re.search(r'\bdoPass\s*\([^;{}]*\)\s*\{', s_dedup)
+          if m_def:
+              brace_start = m_def.end() - 1
+              depth = 0
+              for k in range(brace_start, len(s_dedup)):
+                  if s_dedup[k] == '{':
+                      depth += 1
+                  elif s_dedup[k] == '}':
+                      depth -= 1
+                      if depth == 0:
+                          s_dedup = s_dedup[:brace_start] + "{}" + s_dedup[k + 1:]
+                          break
+              open(p_dedup, "w", encoding="utf-8").write(s_dedup)
 
           FUNCS = (
               "dispatch_apply",
