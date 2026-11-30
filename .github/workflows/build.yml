@@ -24,7 +24,7 @@ jobs:
             /usr/local/lib
             /usr/local/include
             /usr/local/share
-          key: ios9-armv7-theos-toolchain-v14
+          key: ios9-armv7-theos-toolchain-v15
 
       - name: Install build dependencies
         run: |
@@ -260,6 +260,7 @@ jobs:
               for path in glob.glob(f"ld64/**/{ext}", recursive=True):
                   orig = open(path, encoding="utf-8", errors="ignore").read()
                   patched = patch_remaining_blocks(patch_gcd(orig))
+                  patched = re.sub(r'\b__block\b', ' ', patched)
                   if patched != orig:
                       open(path, "w", encoding="utf-8").write(patched)
           EOF
