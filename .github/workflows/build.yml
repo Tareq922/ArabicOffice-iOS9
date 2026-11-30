@@ -24,7 +24,7 @@ jobs:
             /usr/local/lib
             /usr/local/include
             /usr/local/share
-          key: ios9-armv7-theos-toolchain-v15
+          key: ios9-armv7-theos-toolchain-v16
 
       - name: Install build dependencies
         run: |
@@ -256,11 +256,87 @@ jobs:
                   i += 1
               return ''.join(out)
 
+          BLOCK_TYPE_RE = re.compile(r'\(\s*\^\s*([A-Za-z_][A-Za-z0-9_]*)?\s*\)\s*\(')
+          STOP_WORDS = {"typedef", "static", "virtual", "inline", "extern", "friend", "mutable", "return", "using"}
+
+          def patch_block_types(s):
+              pos = 0
+              changed = False
+              while True:
+                  m = BLOCK_TYPE_RE.search(s, pos)
+                  if not m:
+                      break
+                  name = m.group(1) or ""
+                  params_open = m.end() - 1
+                  pd = 0
+                  k = params_open
+                  while k < len(s):
+                      if s[k] == '(':
+                          pd += 1
+                      elif s[k] == ')':
+                          pd -= 1
+                          if pd == 0:
+                              break
+                      k += 1
+                  if k >= len(s) or pd != 0:
+                      pos = m.end()
+                      continue
+                  params = s[params_open + 1:k]
+
+                  r_end = m.start()
+                  while r_end > 0 and s[r_end - 1].isspace():
+                      r_end -= 1
+                  r_start = r_end
+                  ang = 0
+                  while r_start > 0:
+                      ch = s[r_start - 1]
+                      if ch == '>':
+                          if r_start >= 2 and s[r_start - 2] == '-':
+                              break
+                          ang += 1
+                          r_start -= 1
+                      elif ch == '<':
+                          if ang > 0:
+                              ang -= 1
+                              r_start -= 1
+                          else:
+                              break
+                      elif ang == 0 and ch in ';{}(),=:\n\r':
+                          break
+                      else:
+                          if ang == 0 and (ch.isalnum() or ch == '_'):
+                              w_end = r_start
+                              w_start = w_end
+                              while w_start > 0 and (s[w_start - 1].isalnum() or s[w_start - 1] == '_'):
+                                  w_start -= 1
+                              word = s[w_start:w_end]
+                              if word in STOP_WORDS:
+                                  break
+                              r_start = w_start
+                          else:
+                              r_start -= 1
+
+                  ret_type = s[r_start:r_end].strip()
+                  if not ret_type:
+                      pos = m.end()
+                      continue
+
+                  suffix = f" {name}" if name else ""
+                  rep = f"std::function<{ret_type}({params})>{suffix}"
+                  s = s[:r_start] + rep + s[k + 1:]
+                  pos = r_start + len(rep)
+                  changed = True
+
+              if changed and "<functional>" not in s:
+                  s = "#include <functional>\n" + s
+              return s
+
           for ext in ("*.cpp", "*.cc", "*.cxx", "*.hpp", "*.h"):
               for path in glob.glob(f"ld64/**/{ext}", recursive=True):
                   orig = open(path, encoding="utf-8", errors="ignore").read()
                   patched = patch_remaining_blocks(patch_gcd(orig))
                   patched = re.sub(r'\b__block\b', ' ', patched)
+                  patched = patch_block_types(patched)
                   if patched != orig:
                       open(path, "w", encoding="utf-8").write(patched)
           EOF
