@@ -24,7 +24,7 @@ jobs:
             /usr/local/lib
             /usr/local/include
             /usr/local/share
-          key: ios9-armv7-theos-toolchain-v16
+          key: ios9-armv7-theos-toolchain-v17
 
       - name: Install build dependencies
         run: |
@@ -281,6 +281,12 @@ jobs:
                   if k >= len(s) or pd != 0:
                       pos = m.end()
                       continue
+                  after_p = k + 1
+                  while after_p < len(s) and s[after_p].isspace():
+                      after_p += 1
+                  if after_p < len(s) and s[after_p] == '{':
+                      pos = m.end()
+                      continue
                   params = s[params_open + 1:k]
 
                   r_end = m.start()
@@ -315,6 +321,9 @@ jobs:
                               r_start = w_start
                           else:
                               r_start -= 1
+
+                  while r_start < r_end and s[r_start].isspace():
+                      r_start += 1
 
                   ret_type = s[r_start:r_end].strip()
                   if not ret_type:
